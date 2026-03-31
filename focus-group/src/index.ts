@@ -1,111 +1,58 @@
-import {
-	WorkflowEntrypoint,
-	WorkflowEvent,
-	WorkflowStep,
-} from "cloudflare:workers";
+import { WorkflowEntrypoint, WorkflowStep, WorkflowEvent } from 'cloudflare:workers';
 
-/**
- * Welcome to Cloudflare Workers! This is your first Workflows application.
- *
- * - Run `npm run dev` in your terminal to start a development server
- * - Open a browser tab at http://localhost:8787/ to see your Workflow in action
- * - Run `npm run deploy` to publish your application
- *
- * Learn more at https://developers.cloudflare.com/workflows
- */
- 
-// User-defined params passed to your Workflow
-type Params = {
-	email: string;
-	metadata: Record<string, string>;
-};
+export interface Env {
+	AI: any;
+	VECTORIZE: VectorizeIndex;
+	panel_db: D1Database;
+	MY_WORKFLOW: any;
+}
 
-export class MyWorkflow extends WorkflowEntrypoint<Env, Params> {
-	async run(event: WorkflowEvent<Params>, step: WorkflowStep) {
-		// Can access bindings on `this.env`
-		// Can access params on `event.payload`
-
-		const files = await step.do("my first step", async () => {
-			// Fetch a list of files from $SOME_SERVICE
-			return {
-				inputParams: event,
-				files: [
-					"doc_7392_rev3.pdf",
-					"report_x29_final.pdf",
-					"memo_2024_05_12.pdf",
-					"file_089_update.pdf",
-					"proj_alpha_v2.pdf",
-					"data_analysis_q2.pdf",
-					"notes_meeting_52.pdf",
-					"summary_fy24_draft.pdf",
-				],
-			};
-		});
-
-		// You can optionally have a Workflow wait for additional data,
-		// human approval or an external webhook or HTTP request, before progressing.
-		// You can submit data via HTTP POST to /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/events/{eventName}
-		const waitForApproval = await step.waitForEvent("request-approval", {
-			type: "approval", // define an optional key to switch on
-			timeout: "1 minute", // keep it short for the example!
-		});
-
-		const apiResponse = await step.do("some other step", async () => {
-			let resp = await fetch("https://api.cloudflare.com/client/v4/ips");
-			return await resp.json<any>();
-		});
-
-		await step.sleep("wait on something", "1 minute");
-
-		await step.do(
-			"make a call to write that could maybe, just might, fail",
-			// Define a retry strategy
-			{
-				retries: {
-					limit: 5,
-					delay: "5 second",
-					backoff: "exponential",
-				},
-				timeout: "15 minutes",
-			},
-			async () => {
-				// Do stuff here, with access to the state from our previous steps
-				if (Math.random() > 0.5) {
-					throw new Error("API call to $STORAGE_SYSTEM failed");
-				}
-			},
-		);
+export class MyWorkflow extends WorkflowEntrypoint<Env, any> {
+	async run(event: WorkflowEvent<any>, step: WorkflowStep) {
+		return { status: "Workflow is ready to be built in Step 3!" };
 	}
 }
+
 export default {
-	async fetch(req: Request, env: Env): Promise<Response> {
-		let url = new URL(req.url);
+	async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+		const url = new URL(request.url);
 
-		if (url.pathname.startsWith("/favicon")) {
-			return Response.json({}, { status: 404 });
+		if (request.method === "POST" && url.pathname === "/ingest") {
+			try {
+				const { company, text, platform } = await request.json<{ company: string, text: string, platform?: string }>();
+
+				if (!company || !text) {
+					return new Response("Missing 'company' or 'text' in payload", { status: 400 });
+				}
+
+				const embeddingResponse = await env.AI.run('@cf/baai/bge-base-en-v1.5', {
+					text: [text]
+				});
+				const vectorValues = embeddingResponse.data[0];
+
+				const recordId = crypto.randomUUID();
+
+				await env.VECTORIZE.insert([{
+					id: recordId,
+					values: vectorValues,
+					namespace: company.toLowerCase()
+				}]);
+
+				await env.panel_db.prepare(
+					`INSERT INTO scraped_context (id, target_company, raw_text, source_platform) VALUES (?, ?, ?, ?)`
+				).bind(recordId, company.toLowerCase(), text, platform || "unknown").run();
+
+				return Response.json({
+					success: true,
+					id: recordId,
+					message: `Successfully embedded and saved sentiment for ${company}`
+				});
+
+			} catch (error: any) {
+				return new Response(`Error: ${error.message}`, { status: 500 });
+			}
 		}
 
-		// Get the status of an existing instance, if provided
-		// GET /?instanceId=<id here>
-		let id = url.searchParams.get("instanceId");
-		if (id) {
-			let instance = await env.MY_WORKFLOW.get(id);
-			return Response.json({
-				status: await instance.status(),
-			});
-		}
-
-		// Spawn a new instance and return the ID and status
-		let instance = await env.MY_WORKFLOW.create();
-		// You can also set the ID to match an ID in your own system
-		// and pass an optional payload to the Workflow
-		// let instance = await env.MY_WORKFLOW.create({
-		// 	id: 'id-from-your-system',
-		// 	params: { payload: 'to send' },
-		// });
-		return Response.json({
-			id: instance.id,
-			details: await instance.status(),
-		});
+		return new Response("Synthetic Panel API is running. Send a POST to /ingest to add data.");
 	},
 };
