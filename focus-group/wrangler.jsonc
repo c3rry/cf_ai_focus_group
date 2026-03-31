@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "focus-group",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-03-29",
+  "observability": {
+    "enabled": true
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "workflows": [
+    {
+      "name": "workflow-focus-group",
+      "binding": "MY_WORKFLOW",
+      "class_name": "MyWorkflow"
+    }
+  ],
+  "upload_source_maps": true,
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "d1_databases": [
+    {
+      "binding": "panel_db",
+      "database_name": "panel-db",
+      "database_id": "d7c71975-8701-4857-9b1f-ccd0a1c2f0fb",
+      "remote": true
+    }
+  ],
+  "vectorize": [
+    {
+      "binding": "VECTORIZE",
+      "index_name": "panel-vectors",
+      "remote": true
+    }
+  ]
+}
